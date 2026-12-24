@@ -44,7 +44,7 @@ class TestPoolSize(unittest.TestCase):
         self.db = _make_db()
         self.registry = CollectorRegistry()
         self.collector = ZODBCollector(
-            self.db, registry=self.registry, install_activity_monitor=False
+            self.db, name="test", registry=self.registry, install_activity_monitor=False
         )
 
     def tearDown(self):
@@ -89,7 +89,7 @@ class TestCacheMetrics(unittest.TestCase):
         self.db = _make_db()
         self.registry = CollectorRegistry()
         self.collector = ZODBCollector(
-            self.db, registry=self.registry, install_activity_monitor=False
+            self.db, name="test", registry=self.registry, install_activity_monitor=False
         )
 
     def tearDown(self):
@@ -133,20 +133,21 @@ class TestCacheMetrics(unittest.TestCase):
             "expected total cache_non_ghost_count > 0 after unghosting",
         )
 
-    def test_cache_metrics_have_no_labels(self):
-        # Cache metrics are summed across all connections — no per-connection
-        # labels, which would be unstable across scrapes.
+    def test_cache_metrics_labeled_only_by_name(self):
+        # Cache metrics are summed across all connections - no per-connection
+        # labels, which would be unstable across scrapes - just the
+        # collector's own `name`.
         self._open_and_store("label_test", 1)
         metrics = _metrics(self.collector)
         for sample in metrics["zodb_cache_size"]:
             self.assertEqual(
-                sample.labels, {},
-                "zodb_cache_size should have no labels",
+                sample.labels, {"name": "test"},
+                "zodb_cache_size should be labeled only by name",
             )
         for sample in metrics["zodb_cache_non_ghost_count"]:
             self.assertEqual(
-                sample.labels, {},
-                "zodb_cache_non_ghost_count should have no labels",
+                sample.labels, {"name": "test"},
+                "zodb_cache_non_ghost_count should be labeled only by name",
             )
 
     def test_cache_metrics_single_sample(self):
@@ -198,7 +199,7 @@ class TestActivityMonitorInstallation(unittest.TestCase):
 
     def test_default_installs_cumulative_monitor(self):
         registry = CollectorRegistry()
-        ZODBCollector(self.db, registry=registry)
+        ZODBCollector(self.db, name="test", registry=registry)
         self.assertIsInstance(
             self.db.getActivityMonitor(), CumulativeActivityMonitor
         )
@@ -207,6 +208,7 @@ class TestActivityMonitorInstallation(unittest.TestCase):
         registry = CollectorRegistry()
         ZODBCollector(
             self.db,
+            name="test",
             registry=registry,
             install_activity_monitor=False)
         self.assertIsNone(self.db.getActivityMonitor())
@@ -215,12 +217,13 @@ class TestActivityMonitorInstallation(unittest.TestCase):
         existing = CumulativeActivityMonitor()
         self.db.setActivityMonitor(existing)
         registry = CollectorRegistry()
-        ZODBCollector(self.db, registry=registry)
+        ZODBCollector(self.db, name="test", registry=registry)
         self.assertIs(self.db.getActivityMonitor(), existing)
 
     def test_registry_none_skips_registration(self):
         collector = ZODBCollector(
             self.db,
+            name="test",
             registry=None,
             install_activity_monitor=False)
         # If not registered, the registry has no collectors for our metrics.
@@ -232,10 +235,31 @@ class TestActivityMonitorInstallation(unittest.TestCase):
         registry = CollectorRegistry()
         ZODBCollector(
             self.db,
+            name="test",
             registry=registry,
             install_activity_monitor=False)
         names = {m.name for m in registry.collect()}
         self.assertIn("zodb_connection_pool_count", names)
+
+    def test_two_collectors_coexist_on_one_registry_via_name(self):
+        # Two different DBs, two different names, one registry: this is
+        # exactly the multi-database-per-process case `name` exists for.
+        db2 = _make_db()
+        registry = CollectorRegistry()
+        ZODBCollector(
+            self.db, name="first", registry=registry,
+            install_activity_monitor=False)
+        ZODBCollector(
+            db2, name="second", registry=registry,
+            install_activity_monitor=False)
+        samples = [
+            s for m in registry.collect()
+            if m.name == "zodb_connection_pool_count"
+            for s in m.samples
+        ]
+        names = {s.labels["name"] for s in samples}
+        self.assertEqual(names, {"first", "second"})
+        db2.close()
 
 
 class TestActivityMetrics(unittest.TestCase):
@@ -243,7 +267,7 @@ class TestActivityMetrics(unittest.TestCase):
     def setUp(self):
         self.db = _make_db()
         self.registry = CollectorRegistry()
-        self.collector = ZODBCollector(self.db, registry=self.registry)
+        self.collector = ZODBCollector(self.db, name="test", registry=self.registry)
         # monitor is now a CumulativeActivityMonitor
         self.monitor: CumulativeActivityMonitor = self.db.getActivityMonitor()
 
@@ -322,7 +346,7 @@ class TestActivityMetrics(unittest.TestCase):
         db2 = _make_db()
         registry2 = CollectorRegistry()
         collector2 = ZODBCollector(
-            db2, registry=registry2, install_activity_monitor=False
+            db2, name="test", registry=registry2, install_activity_monitor=False
         )
         metrics = _metrics(collector2)
         self.assertNotIn("zodb_loads", metrics)
@@ -337,7 +361,7 @@ class TestMetricNames(unittest.TestCase):
     def setUp(self):
         self.db = _make_db()
         self.registry = CollectorRegistry()
-        self.collector = ZODBCollector(self.db, registry=self.registry)
+        self.collector = ZODBCollector(self.db, name="test", registry=self.registry)
 
     def tearDown(self):
         self.db.close()
@@ -443,7 +467,7 @@ class TestConfigMetrics(unittest.TestCase):
         self.db = _make_db()
         self.registry = CollectorRegistry()
         self.collector = ZODBCollector(
-            self.db, registry=self.registry, install_activity_monitor=False
+            self.db, name="test", registry=self.registry, install_activity_monitor=False
         )
 
     def tearDown(self):
@@ -482,7 +506,7 @@ class TestHistoricalPoolMetrics(unittest.TestCase):
         self.db = _make_db()
         self.registry = CollectorRegistry()
         self.collector = ZODBCollector(
-            self.db, registry=self.registry, install_activity_monitor=False
+            self.db, name="test", registry=self.registry, install_activity_monitor=False
         )
 
     def tearDown(self):

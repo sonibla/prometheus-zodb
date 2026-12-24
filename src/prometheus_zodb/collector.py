@@ -45,6 +45,17 @@ class ZODBCollector:
     Works with any ZODB storage backend (FileStorage, RelStorage,
     MemoryStorage, etc.).
 
+    `name` labels every metric this collector produces. It's required, with
+    no default: more than one `DB` can legitimately share one
+    `CollectorRegistry` (e.g. a process that opens several ZODB databases),
+    and without a distinguishing label their identically-named metrics would
+    silently collide - two collectors each add one unlabeled sample to the
+    same family, which a `CollectorRegistry` doesn't catch at registration
+    time (no two collector *instances* declare the same metric name+label
+    combination in advance), only at scrape time, where it surfaces as
+    corrupt/duplicate output rather than an error. A required label closes
+    that gap by construction instead of leaving it to every caller to avoid.
+
     Activity metrics
     ----------------
     By default (``install_activity_monitor=True``), a
@@ -61,26 +72,28 @@ class ZODBCollector:
         from prometheus_zodb import ZODBCollector
 
         # Register on the default global registry (installs activity monitor)
-        ZODBCollector(db)
+        ZODBCollector(db, name="main")
 
         # Use a custom registry
-        ZODBCollector(db, registry=my_registry)
+        ZODBCollector(db, name="main", registry=my_registry)
 
         # Skip auto-registration
-        collector = ZODBCollector(db, registry=None)
+        collector = ZODBCollector(db, name="main", registry=None)
         my_registry.register(collector)
 
         # Opt out of activity monitor installation
-        ZODBCollector(db, install_activity_monitor=False)
+        ZODBCollector(db, name="main", install_activity_monitor=False)
     """
 
     def __init__(
         self,
         db: DB,
+        name: str,
         registry: CollectorRegistry | None = REGISTRY,
         install_activity_monitor: bool = True,
     ):
         self._db = db
+        self._name = name
         if install_activity_monitor and db.getActivityMonitor() is None:
             db.setActivityMonitor(CumulativeActivityMonitor())
         if registry is not None:
@@ -90,39 +103,44 @@ class ZODBCollector:
         pool_count = GaugeMetricFamily(
             "zodb_connection_pool_count",
             "Current number of open connections in the ZODB connection pool",
+            labels=["name"],
         )
         pool_size = GaugeMetricFamily(
             "zodb_connection_pool_size",
             "Maximum number of connections in the ZODB connection pool (pool size)",
+            labels=["name"],
         )
         pool_available = GaugeMetricFamily(
             "zodb_connection_pool_available",
             "Number of available connection slots in the ZODB connection pool",
+            labels=["name"],
         )
         cache_size = GaugeMetricFamily(
             "zodb_cache_size",
             "Total number of objects across all ZODB connection caches",
+            labels=["name"],
         )
         cache_non_ghost_count = GaugeMetricFamily(
             "zodb_cache_non_ghost_count",
             "Total number of non-ghost (fully loaded) objects across all ZODB connection caches",
+            labels=["name"],
         )
 
         connections: list[Connection] = list(self._db.pool)
         pool_count_value = len(connections)
         pool_size_value = self._db.getPoolSize()
 
-        pool_count.add_metric([], float(pool_count_value))
-        pool_size.add_metric([], float(pool_size_value))
+        pool_count.add_metric([self._name], float(pool_count_value))
+        pool_size.add_metric([self._name], float(pool_size_value))
         pool_available.add_metric(
-            [],
+            [self._name],
             float(
                 pool_size_value -
                 pool_count_value))
         cache_size.add_metric(
-            [], float(sum(len(conn._cache) for conn in connections))
+            [self._name], float(sum(len(conn._cache) for conn in connections))
         )
-        cache_non_ghost_count.add_metric([], float(
+        cache_non_ghost_count.add_metric([self._name], float(
             sum(conn._cache.cache_non_ghost_count for conn in connections)))
 
         yield pool_count
@@ -136,18 +154,21 @@ class ZODBCollector:
             loads = CounterMetricFamily(
                 "zodb_loads",
                 "Cumulative number of object loads since process start",
+                labels=["name"],
             )
             stores = CounterMetricFamily(
                 "zodb_stores",
                 "Cumulative number of object stores since process start",
+                labels=["name"],
             )
             connections_total = CounterMetricFamily(
                 "zodb_connections",
                 "Cumulative number of ZODB connections closed since process start",
+                labels=["name"],
             )
-            loads.add_metric([], float(monitor.loads))
-            stores.add_metric([], float(monitor.stores))
-            connections_total.add_metric([], float(monitor.connections))
+            loads.add_metric([self._name], float(monitor.loads))
+            stores.add_metric([self._name], float(monitor.stores))
+            connections_total.add_metric([self._name], float(monitor.connections))
             yield loads
             yield stores
             yield connections_total
@@ -159,39 +180,45 @@ class ZODBCollector:
         cache_size_limit = GaugeMetricFamily(
             "zodb_cache_size_limit",
             "Configured maximum number of non-ghost objects per ZODB connection cache",
+            labels=["name"],
         )
         cache_size_bytes_limit = GaugeMetricFamily(
             "zodb_cache_size_bytes_limit",
             "Configured maximum bytes per ZODB connection cache (0 means unlimited)",
+            labels=["name"],
         )
         historical_pool_count = GaugeMetricFamily(
             "zodb_historical_connection_pool_count",
             "Current number of open historical (read-only point-in-time) connections",
+            labels=["name"],
         )
         historical_pool_size = GaugeMetricFamily(
             "zodb_historical_connection_pool_size",
             "Maximum number of historical connections in the pool",
+            labels=["name"],
         )
         historical_cache_size_limit = GaugeMetricFamily(
             "zodb_historical_cache_size_limit",
             "Configured maximum number of non-ghost objects per historical connection cache",
+            labels=["name"],
         )
         db_size_bytes = GaugeMetricFamily(
             "zodb_db_size_bytes",
             "Approximate size of the ZODB storage in bytes",
+            labels=["name"],
         )
 
-        cache_size_limit.add_metric([], float(self._db.getCacheSize()))
+        cache_size_limit.add_metric([self._name], float(self._db.getCacheSize()))
         cache_size_bytes_limit.add_metric(
-            [], float(self._db.getCacheSizeBytes()))
+            [self._name], float(self._db.getCacheSizeBytes()))
         historical_pool_count.add_metric(
-            [], float(len(list(self._db.historical_pool)))
+            [self._name], float(len(list(self._db.historical_pool)))
         )
         historical_pool_size.add_metric(
-            [], float(self._db.getHistoricalPoolSize())
+            [self._name], float(self._db.getHistoricalPoolSize())
         )
         historical_cache_size_limit.add_metric(
-            [], float(self._db.getHistoricalCacheSize())
+            [self._name], float(self._db.getHistoricalCacheSize())
         )
 
         yield cache_size_limit
@@ -201,7 +228,7 @@ class ZODBCollector:
         yield historical_cache_size_limit
 
         try:
-            db_size_bytes.add_metric([], float(self._db.getSize()))
+            db_size_bytes.add_metric([self._name], float(self._db.getSize()))
             yield db_size_bytes
         except Exception:  # noqa: BLE001 — some storages may not implement getSize()
             pass

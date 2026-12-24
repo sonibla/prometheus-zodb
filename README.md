@@ -17,6 +17,12 @@ Works with any ZODB storage backend (FileStorage, RelStorage, MemoryStorage, etc
 
 ## Usage
 
+`name` is required and labels every metric this collector produces. More
+than one `DB` can legitimately share one registry (a process that opens
+several ZODB databases); without a distinguishing label their identically-
+named metrics would silently collide at scrape time instead of coexisting,
+so there's no safe default to fall back on.
+
 ```python
 from ZODB import DB
 from prometheus_zodb import ZODBCollector
@@ -25,14 +31,18 @@ from prometheus_client import REGISTRY
 db = DB(storage)
 
 # Register on the default global registry (picked up by start_http_server)
-ZODBCollector(db)
+ZODBCollector(db, name="main")
 
 # Or use a custom registry
 from prometheus_client import CollectorRegistry
 registry = CollectorRegistry()
-ZODBCollector(db, registry=registry)
+ZODBCollector(db, name="main", registry=registry)
 
 # Or manage registration manually
-collector = ZODBCollector(db, registry=None)
+collector = ZODBCollector(db, name="main", registry=None)
 registry.register(collector)
+
+# Two databases on one registry: distinct names keep their metrics apart
+ZODBCollector(db1, name="users", registry=registry)
+ZODBCollector(db2, name="analytics", registry=registry)
 ```

@@ -7,7 +7,7 @@ from prometheus_zodb import ZODBCollector
 def test_zodb_connection_pool_available_metric():
     """Test that ZODB collector includes available connections metric."""
     db = DB(MemoryStorage(), pool_size=10)
-    collector = ZODBCollector(db, registry=None)
+    collector = ZODBCollector(db, name="test", registry=None)
 
     # Open a connection to populate the pool
     conn = db.open()
@@ -45,7 +45,7 @@ def test_zodb_connection_pool_available_metric():
 def test_zodb_connection_pool_available_with_multiple_connections():
     """Test available metric with multiple open connections."""
     db = DB(MemoryStorage(), pool_size=5)
-    collector = ZODBCollector(db, registry=None)
+    collector = ZODBCollector(db, name="test", registry=None)
 
     # Open 3 connections
     conn1 = db.open()
